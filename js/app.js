@@ -53,6 +53,30 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', keepAwake);
 
+// ---------- installing and coming back ----------
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installPrompt = null; // Android and desktop Chrome hand us this when the app can be installed
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (store) render(); });
+addEventListener('appinstalled', () => { installPrompt = null; if (store) render(); });
+navigator.serviceWorker?.register('sw.js').catch((e) => console.warn('No offline support:', e));
+
+function installCard() {
+  if (installed() || !(installPrompt || isApple)) return '';
+  return `<section class="card"><h2>Get the app</h2>${installPrompt
+    ? '<p class="hint">Add Bank to your phone and open it like any other app.</p><button class="secondary" data-do="install">Install Bank</button>'
+    : '<p class="hint">In Safari, tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>. Bank opens like any other app.</p>'}</section>`;
+}
+
+// Phones often close apps in the background, so remember the game and return to it.
+const KEEP = 12 * 3600e3;
+const saved = {
+  set() { try { localStorage.bankGame = JSON.stringify({ code, at: Date.now() }); } catch { /* private browsing */ } },
+  clear() { try { localStorage.removeItem('bankGame'); } catch { /* private browsing */ } },
+  get() { try { const s = JSON.parse(localStorage.bankGame); return Date.now() - s.at < KEEP ? s.code : null; } catch { return null; } },
+};
+const inGame = () => Boolean(game?.host) && (game.host === store.uid || Boolean(game.players?.[store.uid]));
+
 // ---------- screens ----------
 const brand = `<header class="brand"><img src="icon.svg" alt="" width="44" height="44"><h1>Bank</h1></header>`;
 
@@ -73,7 +97,7 @@ const homeScreen = () => `${brand}
     </div></fieldset>
     <label class="check"><input type="checkbox" name="playing" checked> I'm playing too</label>
     <button class="secondary">Start a game</button>
-  </form>`;
+  </form>${installCard()}`;
 
 const joinScreen = () => `${brand}
   <form data-form="join" class="card">
@@ -111,7 +135,7 @@ function lobbyScreen(v, host) {
   <section class="card"><h2>${plural(v.players.length, 'player')}</h2>
     <ul class="people">${list || '<li class="hint">Nobody has joined yet.</li>'}</ul></section>
   ${addPlayer()}
-  ${host ? `<button class="primary" data-do="start" ${v.players.length ? '' : 'disabled'}>Start ${game.total} rounds</button>`
+  ${host ? `<button class="primary" data-do="start" ${v.players.length ? '' : 'disabled'}>Start ${game.total} rounds</button><button class="link" data-do="exit">Exit to home</button>`
     : `<p class="hint center">Waiting for the score keeper to start.</p><button class="link" data-do="leave">Leave game</button>`}`;
 }
 
@@ -203,7 +227,7 @@ function playScreen(v, host) {
     ${standings(v, host)}
     ${ui.manage ? addPlayer() + invite() : ''}
     <button class="link" data-do="manage">${ui.manage ? 'Done' : host ? 'Add, invite or remove players' : 'Add or invite players'}</button>
-    ${host ? '' : '<button class="link" data-do="leave">Leave game</button>'}`;
+    ${host ? '<button class="link" data-do="exit">Exit to home</button>' : '<button class="link" data-do="leave">Leave game</button>'}`;
 }
 
 function overScreen(v, host) {
@@ -266,13 +290,19 @@ function render() {
 }
 
 // ---------- moving between games ----------
-function open(newCode) {
+function open(newCode, resuming = false) {
   stopWatching();
   code = newCode; game = newCode ? undefined : null;
   ui.manage = ui.joined = false;
   shown = null; fx.stop();
   history.replaceState(null, '', code ? `?g=${code}` : location.pathname);
-  stopWatching = code ? store.watch(code, (data) => { game = data; render(); },
+  stopWatching = code ? store.watch(code, (data) => {
+    game = data;
+    if (inGame()) saved.set();
+    else if (resuming) return open(null); // that game is gone, or this phone was removed from it
+    resuming = false;
+    render();
+  },
     () => { toast('Lost access to the game. Refresh to try again.'); }) : () => {};
   render();
   scrollTo(0, 0);
@@ -322,7 +352,9 @@ const forms = {
 };
 
 const actions = {
-  home: () => open(null),
+  home: () => { saved.clear(); open(null); },
+  exit: () => { if (confirm(`Exit to home? The game stays open. Enter code ${code} on this device to come back.`)) actions.home(); },
+  install: async () => { const p = installPrompt; installPrompt = null; await p.prompt(); render(); },
   manage: () => { ui.manage = !ui.manage; render(); },
   start: () => save({ status: 'playing' }),
   roll: (d) => save(g.roll(game, d.value)),
@@ -341,7 +373,7 @@ const actions = {
     if (!confirm(Object.keys(patch).length > 1 ? 'Leave this game? The players on your phone will leave too.' : 'Leave this game?')) return;
     ui.joined = false;
     await save(patch);
-    open(null);
+    actions.home();
   },
   share: async () => {
     const url = joinLink();
@@ -373,7 +405,8 @@ try {
     else timer = setTimeout(() => { $('offline').hidden = false; }, wasOnline ? 1500 : 6000);
   });
   const fromLink = new URLSearchParams(location.search).get('g');
-  open(/^\d{4}$/.test(fromLink || '') ? fromLink : null);
+  if (/^\d{4}$/.test(fromLink || '')) open(fromLink);
+  else open(saved.get(), true);
 } catch (e) {
   console.error(e);
   $('app').innerHTML = `${brand}<section class="card"><h2>${e.message === 'NOT_CONFIGURED' ? 'Almost ready' : 'Couldn\'t connect'}</h2>

@@ -22,6 +22,10 @@ These values are meant to be public. The rules from step 5 are what protect the 
 2. In the repository, open **Settings > Pages**, choose **Deploy from a branch**, then `main` and `/ (root)`.
 3. After a minute or two it's live at `https://YOUR-USERNAME.github.io/bank/`.
 
+## Put it on a phone
+
+It installs from the website, with no app store. On iPhone, open the site in Safari, tap **Share**, then **Add to Home Screen**. On Android, open it in Chrome and tap **Install Bank** on the home page.
+
 ## Rules used
 
 - Rolls 1-3: a 7 adds 70, and doubles count at face value.

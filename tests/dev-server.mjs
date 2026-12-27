@@ -11,8 +11,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const rules = JSON.parse(await readFile(path.join(root, 'database.rules.json'), 'utf8'));
 const port = Number(process.env.PORT) || 5173;
 const lan = process.argv.includes('--lan');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
-const publicFile = /^\/(index\.html|style\.css|icon\.svg|js\/[\w-]+\.js)$/;
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const publicFile = /^\/(index\.html|style\.css|icon\.svg|sw\.js|manifest\.webmanifest|icons\/[\w-]+\.png|js\/[\w-]+\.js)$/;
 
 let data = { games: {} };
 const watchers = new Set();
