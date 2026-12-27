@@ -96,6 +96,23 @@ small { font-size: 13px; color: var(--muted); font-weight: 500; }
 #offline { position: sticky; top: 0; z-index: 2; background: #ffd34d; color: #14231d; text-align: center; font-weight: 600; padding: calc(8px + env(safe-area-inset-top)) 8px 8px; }
 #toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); width: max-content; max-width: calc(100vw - 32px); background: #16181d; color: #fff; padding: 13px 18px; border-radius: 14px; font-weight: 600; opacity: 0; pointer-events: none; transition: .2s; box-shadow: 0 6px 24px #0005; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+.segments.two { grid-template-columns: 1fr 1fr; }
+.segments.two span { height: 100%; padding: 10px 6px; } .segments.two b { display: block; } .segments.two small { color: inherit; opacity: .8; }
+.tray { background: var(--card); border-radius: 18px; padding: 16px; display: grid; gap: 10px; text-align: center; }
+.dice { display: flex; justify-content: center; gap: 30px; padding: 6px 0; }
+.die { width: 64px; height: 64px; perspective: 420px; }
+.cube { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
+.face { position: absolute; inset: 0; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); place-items: center; padding: 9px; border-radius: 12px; background: #fff; border: 1.5px solid #b9c6bf; backface-visibility: hidden; }
+.face i { width: 12px; height: 12px; border-radius: 50%; background: #14231d; }
+.face.f1 i { width: 17px; height: 17px; background: var(--red); }
+.f1 { transform: translateZ(32px); } .f6 { transform: rotateY(180deg) translateZ(32px); }
+.f2 { transform: rotateY(90deg) translateZ(32px); } .f5 { transform: rotateY(-90deg) translateZ(32px); }
+.f3 { transform: rotateX(90deg) translateZ(32px); } .f4 { transform: rotateX(-90deg) translateZ(32px); }
+.turn { font: 700 19px var(--round); overflow-wrap: anywhere; }
+.roll { background: #ffd34d; color: #14231d; font-size: 26px; font-weight: 800; padding: 18px; border-radius: 18px; overflow-wrap: anywhere; }
+.roll.wait { opacity: 1; background: linear-gradient(var(--line), var(--line)) 0 / 0 100% no-repeat var(--bg); color: var(--ink); animation: fill 2s linear forwards; }
+@keyframes fill { to { background-size: 100% 100%; } }
+
 /* Animations (js/fx.js) */
 html, body { overflow-x: clip; }
 .fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }

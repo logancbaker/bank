@@ -17,6 +17,11 @@
               ".validate": "newData.isNumber()"
             }
           }
+        },
+        "rounds": {
+          "$r": {
+            ".write": "auth != null && newData.exists() && root.child('games/' + $code + '/dice').val() === 'digital' && root.child('games/' + $code + '/status').val() === 'playing' && $r === 'r' + root.child('games/' + $code + '/round').val() && (newData.child('by').val() === auth.uid || newData.child('by').val() === auth.uid + '_1' || newData.child('by').val() === auth.uid + '_2' || newData.child('by').val() === auth.uid + '_3' || newData.child('by').val() === auth.uid + '_4') && root.child('games/' + $code + '/players/' + newData.child('by').val() + '/from').val() <= root.child('games/' + $code + '/round').val() && !root.child('games/' + $code + '/banks/' + $r + '/' + newData.child('by').val()).exists() && (!data.exists() || data.child('dead').val() === false) && newData.child('n').val() === (data.exists() ? data.child('n').val() : 0) + 1 && newData.child('d1').isNumber() && newData.child('d1').val() >= 1 && newData.child('d1').val() <= 6 && newData.child('d1').val() % 1 === 0 && newData.child('d2').isNumber() && newData.child('d2').val() >= 1 && newData.child('d2').val() <= 6 && newData.child('d2').val() % 1 === 0 && newData.child('rolls').val() === (data.exists() ? data.child('rolls').val() + ',' : '') + (newData.child('d1').val() === newData.child('d2').val() && newData.child('n').val() > 3 ? 'D' : '' + (newData.child('d1').val() + newData.child('d2').val())) && newData.child('dead').val() === (newData.child('n').val() > 3 && newData.child('d1').val() + newData.child('d2').val() === 7)"
+          }
         }
       }
     }

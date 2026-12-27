@@ -86,3 +86,28 @@ test('a new extra does not inherit points from a removed one', () => {
   x = rolls(x, 5, 5, 7); x = apply(x, g.next(x)); x = rolls(x, 6); x = apply(x, g.bank(x, 'a_1'));
   assert.equal(score(x, 'a_1'), 6);
 });
+const digital = () => ({ ...start(), dice: 'digital', players: { a: { name: 'A', from: 1, at: 1 }, b: { name: 'B', from: 1, at: 2 }, b_1: { name: 'Kid', from: 1, at: 3 } } });
+const throwDice = (game, ...pairs) => pairs.reduce((x, [d1, d2]) => apply(x, g.rollDice(x, g.view(x).turn, d1, d2)), game);
+test('digital dice score themselves', () => {
+  let x = throwDice(digital(), [4, 4], [3, 4], [1, 1]); // doubles count at face value on the first three
+  assert.equal(g.view(x).pot, 80); assert.deepEqual(g.view(x).dice, [1, 1]);
+  x = throwDice(x, [1, 1]); assert.equal(g.view(x).pot, 160);
+  x = throwDice(x, [6, 5]); assert.equal(g.view(x).pot, 171);
+  x = throwDice(x, [2, 5]); assert.ok(g.view(x).dead); assert.equal(g.view(x).turn, null);
+});
+test('digital turns go around, skip banked players and carry into the next round', () => {
+  let x = digital(); const turn = () => g.view(x).turn;
+  assert.equal(turn(), 'a'); assert.equal(g.rollDice(x, 'b', 1, 2), null);
+  x = throwDice(x, [1, 2]); assert.equal(turn(), 'b');
+  x = apply(x, g.bank(x, 'b')); assert.equal(turn(), 'b_1');
+  x = throwDice(x, [1, 2]); assert.equal(turn(), 'a');
+  x = apply(x, g.bank(x, 'a')); assert.equal(turn(), 'b_1');
+  x = throwDice(x, [1, 2]); assert.equal(turn(), 'b_1'); // the last one in keeps rolling
+  x = apply(x, g.bank(x, 'b_1')); assert.equal(turn(), null);
+  x = apply(x, g.next(x)); assert.equal(turn(), 'a');
+  delete x.players.a; assert.equal(turn(), 'b');
+});
+test('each kind of game only accepts its own kind of roll', () => {
+  assert.equal(g.roll(digital(), 8), null); assert.equal(g.undo(throwDice(digital(), [1, 2])), null);
+  assert.equal(g.rollDice(start(), 'a', 1, 2), null); assert.equal(g.view(start()).turn, null);
+});

@@ -26,6 +26,10 @@ These values are meant to be public. The rules from step 5 are what protect the 
 
 It installs from the website, with no app store. On iPhone, open the site in Safari, tap **Share**, then **Add to Home Screen**. On Android, open it in Chrome and tap **Install Bank** on the home page.
 
+## Physical or digital dice
+
+Whoever starts the game chooses. With physical dice, the score keeper enters each roll. With digital dice, players take turns rolling on their own phones and the score fills itself in. Turns go in the order people joined, skipping anyone who has banked, and the next round picks up where the last one left off. The host can roll for someone who has stepped away.
+
 ## Rules used
 
 - Rolls 1-3: a 7 adds 70, and doubles count at face value.

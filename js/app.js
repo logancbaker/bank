@@ -1,27 +1,29 @@
-import * as g from './game.js?v=3';
+import * as g from './game.js?v=5';
 import { openStore } from './store.js';
 import qrcode from './qrcode.js';
-import * as fx from './fx.js?v=3';
+import * as fx from './fx.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 let store, code = null, game = null, stopWatching = () => {}, lastHtml = '', lastSpoken = '';
-const ui = { manage: false, joined: false };
+const ui = { manage: false, joined: false, rolling: false, rollAt: 0 };
+const TUMBLE = 1100, PAUSE = 2000; // milliseconds the dice tumble, then the time everyone gets to bank before the next roll
 let shown = null; // what was on screen last, so changes can be animated
 
 // ---------- small helpers ----------
+const keeper = () => (game.dice === 'digital' ? 'host' : 'score keeper');
 const isMine = (uid) => g.managerOf(uid) === store.uid;
 /** Everyone managed on this phone, its owner first. */
 const mineOf = (v) => v.players.filter((p) => isMine(p.uid)).sort((a, b) => (a.uid < b.uid ? -1 : 1));
 /** The small label after a name: you, yours, or whose phone they're on. */
 function tag(p) {
   if (p.uid === store.uid) return ' <small>you</small>';
-  if (!g.isExtra(p.uid)) return p.uid === game.host ? ' <small>score keeper</small>' : '';
+  if (!g.isExtra(p.uid)) return p.uid === game.host ? ` <small>${keeper()}</small>` : '';
   if (isMine(p.uid)) return ' <small>on your phone</small>';
   const manager = game.players[g.managerOf(p.uid)];
-  return ` <small>with ${manager ? esc(manager.name) : 'score keeper'}</small>`;
+  return ` <small>with ${manager ? esc(manager.name) : keeper()}</small>`;
 }
 const removeButton = (p) => `<button class="small quiet" data-do="remove" data-uid="${p.uid}" aria-label="Remove ${esc(p.name)}">Remove</button>`;
 const canRemove = (p, host) => p.uid !== store.uid && (host || isMine(p.uid));
@@ -89,9 +91,13 @@ const homeScreen = () => `${brand}
   </form>
   <form data-form="create" class="card">
     <h2>Start a game</h2>
-    <p class="hint">You'll be the score keeper and enter each roll.</p>
+    <p class="hint">You'll run the game, and everyone else joins with a code.</p>
     <label for="name">Your name</label>
     <input id="name" name="name" maxlength="${g.MAX_NAME}" autocomplete="given-name" required>
+    <fieldset><legend>Dice</legend><div class="segments two">
+      <label><input type="radio" name="dice" value="physical" checked><span><b>Physical</b><small>You enter each roll</small></span></label>
+      <label><input type="radio" name="dice" value="digital"><span><b>Digital</b><small>Everyone takes turns</small></span></label>
+    </div></fieldset>
     <fieldset><legend>Rounds</legend><div class="segments">
       ${[10, 15, 20].map((n) => `<label><input type="radio" name="total" value="${n}" ${n === 10 ? 'checked' : ''}><span>${n}</span></label>`).join('')}
     </div></fieldset>
@@ -135,8 +141,9 @@ function lobbyScreen(v, host) {
   <section class="card"><h2>${plural(v.players.length, 'player')}</h2>
     <ul class="people">${list || '<li class="hint">Nobody has joined yet.</li>'}</ul></section>
   ${addPlayer()}
+  ${v.digital ? '<p class="hint center">Digital dice: take turns rolling, right on your phones.</p>' : ''}
   ${host ? `<button class="primary" data-do="start" ${v.players.length ? '' : 'disabled'}>Start ${game.total} rounds</button><button class="link" data-do="exit">Exit to home</button>`
-    : `<p class="hint center">Waiting for the score keeper to start.</p><button class="link" data-do="leave">Leave game</button>`}`;
+    : `<p class="hint center">Waiting for the ${keeper()} to start.</p><button class="link" data-do="leave">Leave game</button>`}`;
 }
 
 /** How this phone's players stand in the current round. */
@@ -152,18 +159,44 @@ function group(v) {
   return { all, text };
 }
 
+const nameOf = (v, uid) => v.players.find((p) => p.uid === uid)?.name;
+/** "Rolled", or who rolled it when the game knows. */
+function roller(v) {
+  const name = v.digital && nameOf(v, v.by);
+  return !name ? 'Rolled' : v.by === store.uid ? 'You rolled' : `${esc(name)} rolled`;
+}
+const turnText = (v) => (v.turn === store.uid ? 'Your turn' : `${esc(nameOf(v, v.turn))}'s turn`);
+
+const PIPS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+const die = (value) => `<div class="die"><div class="cube" style="transform:${fx.facing(value)}">${[1, 2, 3, 4, 5, 6].map((face) =>
+  `<div class="face f${face}">${PIPS[face].map((at) => `<i style="grid-area:${Math.ceil(at / 3)}/${(at - 1) % 3 + 1}"></i>`).join('')}</div>`).join('')}</div></div>`;
+
+/** The digital dice, whose turn it is, and the Roll button on that player's phone. */
+function diceTray(v, host) {
+  if (!v.digital) return '';
+  const [a, b] = v.dice || [6, 5];
+  const wait = v.rolls.length > 0 && Date.now() < ui.rollAt;
+  let action = '';
+  if (v.turn && isMine(v.turn)) {
+    const name = v.turn === store.uid ? '' : ` for ${esc(nameOf(v, v.turn))}`;
+    action = `<button class="roll ${wait ? 'wait' : ''}" data-do="dice" ${wait || ui.rolling ? 'disabled' : ''}>${wait ? 'Time to bank…' : `Roll${name}`}</button>`;
+  } else if (v.turn && host) action = `<button class="link" data-do="dice" ${wait || ui.rolling ? 'disabled' : ''}>Roll for ${esc(nameOf(v, v.turn))}</button>`;
+  return `<section class="tray"><div class="dice" role="img" aria-label="${v.dice ? `Dice show ${a} and ${b}` : 'Dice'}">${die(a)}${die(b)}</div>
+    ${v.turn ? `<p class="turn">${turnText(v)}</p>` : ''}${action}</section>`;
+}
+
 function potPanel(v) {
   const mine = group(v);
   const n = v.rolls.length;
   const last = v.rolls.at(-1);
-  const lastText = last === undefined ? 'Waiting for the first roll' : last === 'D' ? 'Doubles! Pot doubled' : last === '7' && !v.dead ? 'Rolled 7 for 70' : `Rolled ${last}`;
+  const lastText = last === undefined ? 'Waiting for the first roll' : last === 'D' ? 'Doubles! Pot doubled' : last === '7' && !v.dead ? `${roller(v)} 7 for 70` : `${roller(v)} ${last}`;
   let tone = n < g.SAFE_ROLLS ? 'safe' : 'risky', number = v.pot, note = lastText, label = 'In the pot';
   let risk = n < g.SAFE_ROLLS ? `${plural(g.SAFE_ROLLS - n, 'safe roll')} left` : 'A 7 ends the round';
-  if (v.dead) [tone, label, note, risk] = ['dead', 'Round over', 'A 7 was rolled', mine.text];
+  if (v.dead) [tone, label, note, risk] = ['dead', 'Round over', v.digital ? `${roller(v)} a 7` : 'A 7 was rolled', mine.text];
   else if (v.allBanked) [tone, note, risk] = ['banked', 'Everyone banked', 'Round over'];
   else if (mine.all) [tone, risk] = ['banked', mine.text];
   const chips = v.rolls.map((r, i) => `<li class="${g.isKiller(r, i) ? 'kill' : r === 'D' ? 'dbl' : ''}">${r === 'D' ? '×2' : r}</li>`).join('');
-  say(`Round ${v.round}. ${note}. ${v.dead ? '' : `Pot ${number}.`} ${risk}`);
+  say(`Round ${v.round}. ${note}. ${v.dead ? '' : `Pot ${number}.`} ${risk}${v.turn ? `. ${turnText(v)}` : ''}`);
   return `<section class="pot ${tone}">
     <p class="pot-top"><span>Round ${v.round} of ${game.total}</span><span>${n ? `Roll ${n}` : ''}</span></p>
     <p class="pot-label">${label}</p>
@@ -219,11 +252,11 @@ function bankButtons(v) {
 function playScreen(v, host) {
   const canUndo = v.rolls.length || v.round > 1;
   const controls = !host ? '' : `
-    ${v.live ? keypad(v) : `<button class="primary" data-do="next">${v.lastRound ? 'See final results' : `Start round ${v.round + 1}`}</button>`}`;
-  const wait = !host && !v.live ? `<p class="hint center">Waiting for the score keeper to continue.</p>` : '';
-  return `${potPanel(v)}${controls}${wait}
-    <div class="actions ${host ? 'host' : ''}">${bankButtons(v)}
-    ${host ? `<button class="undo" data-do="undo" ${canUndo ? '' : 'disabled'}>Undo ${v.rolls.length || !canUndo ? 'roll' : 'new round'}</button>` : ''}</div>
+    ${v.live ? (v.digital ? '' : keypad(v)) : `<button class="primary" data-do="next">${v.lastRound ? 'See final results' : `Start round ${v.round + 1}`}</button>`}`;
+  const wait = !host && !v.live ? `<p class="hint center">Waiting for the ${keeper()} to continue.</p>` : '';
+  return `${potPanel(v)}${diceTray(v, host)}${controls}${wait}
+    <div class="actions ${host && !v.digital ? 'host' : ''}">${bankButtons(v)}
+    ${host && !v.digital ? `<button class="undo" data-do="undo" ${canUndo ? '' : 'disabled'}>Undo ${v.rolls.length || !canUndo ? 'roll' : 'new round'}</button>` : ''}</div>
     ${standings(v, host)}
     ${ui.manage ? addPlayer() + invite() : ''}
     <button class="link" data-do="manage">${ui.manage ? 'Done' : host ? 'Add, invite or remove players' : 'Add or invite players'}</button>
@@ -236,8 +269,8 @@ function overScreen(v, host) {
   return `<section class="pot safe"><p class="pot-label">Final result</p><p class="winner">${title}</p>
     <p>${v.players[0]?.total ?? 0} points after ${plural(game.total, 'round')}</p></section>
     ${standings(v, host)}
-    ${host ? `<button class="primary" data-do="again">Play again</button><button class="link" data-do="undo">Go back to the last round</button>`
-      : '<p class="hint center">The score keeper can start another game.</p>'}
+    ${host ? `<button class="primary" data-do="again">Play again</button>${v.digital ? '' : '<button class="link" data-do="undo">Go back to the last round</button>'}`
+      : `<p class="hint center">The ${keeper()} can start another game.</p>`}
     <button class="link" data-do="home">Exit to home</button>`;
 }
 
@@ -253,7 +286,23 @@ function animate(before, now) {
   fx.stop();
 }
 
-function render() {
+/** When a new digital roll arrives, the dice tumble on the old screen before the result is shown. */
+let tumbling = null;
+function startTumble() {
+  if (!shown || game?.dice !== 'digital' || game.status !== 'playing') return false;
+  const v = g.view(game);
+  if (v.round !== shown.round || v.rolls.length !== shown.n + 1 || !v.dice || !fx.tumble(v.dice, TUMBLE)) return false;
+  // Hold the buttons too, so nobody banks a pot they haven't seen yet.
+  document.querySelectorAll('[data-do="bank"], [data-do="unbank"], [data-do="dice"]').forEach((b) => { b.disabled = true; });
+  const turn = document.querySelector('.turn');
+  if (turn) turn.textContent = v.by === store.uid ? 'You rolled…' : `${nameOf(v, v.by)} rolled…`;
+  tumbling = setTimeout(() => { tumbling = null; render(true); }, TUMBLE);
+  return true;
+}
+function stopTumble() { clearTimeout(tumbling); tumbling = null; }
+
+function render(landed = false) {
+  if (tumbling || (!landed && startTumble())) return;
   let html, now = null;
   if (!code) html = homeScreen();
   else if (game === undefined) html = '<p class="loading">Loading…</p>';
@@ -270,6 +319,10 @@ function render() {
     } else if (game.status === 'lobby') html = lobbyScreen(v, host);
     else if (game.status === 'over') html = overScreen(v, host);
     else {
+      if (v.digital && shown?.round === v.round && v.rolls.length > shown.n) {
+        ui.rollAt = Date.now() + PAUSE;
+        setTimeout(() => render(), PAUSE + 20);
+      }
       html = playScreen(v, host);
       now = { round: v.round, n: v.rolls.length, last: v.rolls.at(-1), pot: v.pot, dead: v.dead, allBanked: group(v).all, banked: mineOf(v).filter((p) => p.banked).map((p) => p.uid) };
     }
@@ -294,7 +347,7 @@ function open(newCode, resuming = false) {
   stopWatching();
   code = newCode; game = newCode ? undefined : null;
   ui.manage = ui.joined = false;
-  shown = null; fx.stop();
+  shown = null; ui.rollAt = 0; stopTumble(); fx.stop();
   history.replaceState(null, '', code ? `?g=${code}` : location.pathname);
   stopWatching = code ? store.watch(code, (data) => {
     game = data;
@@ -318,7 +371,7 @@ const player = (name, from) => ({ name, from, at: store.timestamp });
 async function createGame(form) {
   const name = g.cleanName(form.get('name'));
   if (!name) return toast('Enter your name.');
-  const fresh = { host: store.uid, createdAt: store.timestamp, status: 'lobby', total: Number(form.get('total')), round: 1 };
+  const fresh = { host: store.uid, createdAt: store.timestamp, status: 'lobby', total: Number(form.get('total')), round: 1, dice: form.get('dice') };
   if (form.get('playing')) fresh.players = { [store.uid]: player(name, 1) };
   for (let i = 0; i < 12; i++) {
     const tryCode = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
@@ -358,6 +411,15 @@ const actions = {
   manage: () => { ui.manage = !ui.manage; render(); },
   start: () => save({ status: 'playing' }),
   roll: (d) => save(g.roll(game, d.value)),
+  dice: async () => {
+    const { turn } = g.view(game);
+    if (ui.rolling || !turn) return;
+    if (!isMine(turn) && !confirm(`Roll for ${game.players[turn].name}?`)) return;
+    ui.rolling = true;
+    await save(g.rollDice(game, turn, fx.randomDie(), fx.randomDie()), 'That roll didn\'t count. Try again.');
+    ui.rolling = false;
+    render();
+  },
   undo: () => save(g.undo(game)),
   next: () => save(g.next(game)),
   again: () => save(g.again(game)),

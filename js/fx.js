@@ -280,6 +280,31 @@ function bagIt(amount) {
   });
 }
 
+// ---------- dice ----------
+/** A fair 1 to 6. */
+export function randomDie() {
+  const byte = new Uint8Array(1);
+  do crypto.getRandomValues(byte); while (byte[0] >= 252); // 252 is a multiple of 6, so every side is equally likely
+  return byte[0] % 6 + 1;
+}
+const TURN = { 1: [0, 0], 2: [0, -90], 3: [-90, 0], 4: [90, 0], 5: [0, 90], 6: [0, 180] };
+/** The rotation that brings a face to the front, after some whole spins. */
+export const facing = (value, x = 0, y = 0) => `rotateX(${TURN[value][0] + 360 * x}deg) rotateY(${TURN[value][1] + 360 * y}deg)`;
+
+/** Rolls the dice on screen to `values`. Returns false if there's nothing to animate. */
+export function tumble(values, time) {
+  const cubes = document.querySelectorAll('.cube');
+  if (cubes.length !== 2 || calm()) return false;
+  navigator.vibrate?.([20, 60, 20, 60, 30]);
+  cubes.forEach((cube, i) => {
+    cube.style.transition = `transform ${time - 120 + i * 90}ms cubic-bezier(.15, .6, .25, 1)`;
+    cube.style.transform = facing(values[i], i ? -2 : 2, i ? 3 : -2);
+    cube.parentElement.animate([{ transform: 'none' }, { transform: 'translateY(-34px) scale(1.12)', offset: 0.3 }, { transform: 'none', offset: 0.65 },
+      { transform: 'translateY(-9px)', offset: 0.78 }, { transform: 'none' }], { duration: time - 100, easing: 'ease-in-out' });
+  });
+  return true;
+}
+
 /** A 7 landed but this player's points are already locked in. */
 export function safe() {
   replay(document.querySelector('.pot'), 'phew');
@@ -289,7 +314,7 @@ export function safe() {
 export function rolled(from, to, doubled) {
   cancelAnimationFrame(countFrame); // a money bag still on screen gets to finish
   const number = document.querySelector('.pot-number');
-  if (!number || calm()) return;
+  if (!number || calm() || document.hidden) return; // hidden pages don't animate, so show the final number
   replay(number, doubled ? 'doubled' : 'bump');
   const start = performance.now(), time = doubled ? 550 : 320;
   number.textContent = from;

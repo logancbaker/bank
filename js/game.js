@@ -69,12 +69,27 @@ export function view(game) {
   for (const p of players) p.rank = 1 + players.filter((q) => q.total > p.total).length;
 
   const active = players.filter((p) => !p.waiting);
+  const digital = game.dice === 'digital';
   const allBanked = rolls.length > 0 && active.length > 0 && active.every((p) => p.banked);
+  const live = game.status === 'playing' && !current.dead && !allBanked;
   return {
+    digital, by: current.by || null, dice: current.d1 ? [current.d1, current.d2] : null,
+    turn: digital && live ? whoseTurn(active, current.by || game.rounds?.['r' + (round - 1)]?.by) : null,
     round, rolls, players, pot: potAfter(rolls), dead: Boolean(current.dead), allBanked,
-    live: game.status === 'playing' && !current.dead && !allBanked,
+    live,
     lastRound: round >= game.total,
   };
+}
+
+/** Digital dice go around in the order people joined, skipping anyone who has banked. */
+function whoseTurn(active, last) {
+  const order = [...active].sort((a, b) => a.at - b.at || (a.uid < b.uid ? -1 : 1));
+  const from = order.findIndex((p) => p.uid === last);
+  for (let i = 1; i <= order.length; i++) {
+    const p = order[(from + i) % order.length];
+    if (!p.banked) return p.uid;
+  }
+  return null;
 }
 
 // Each function below returns the changes to save, or null if the move isn't allowed.
@@ -91,14 +106,23 @@ const dropBanksFrom = (game, round, n) => Object.fromEntries(
 
 export function roll(game, value) {
   const v = view(game);
-  if (!v.live || !canRoll(value, v.rolls.length)) return null;
+  if (v.digital || !v.live || !canRoll(value, v.rolls.length)) return null;
   const rolls = [...v.rolls, String(value)];
   return { [`rounds/r${v.round}`]: roundData(rolls), ...dropBanksFrom(game, v.round, rolls.length) };
+}
+
+/** A digital roll by `uid`, whose turn it must be. The value is worked out from the two dice. */
+export function rollDice(game, uid, d1, d2) {
+  const v = view(game);
+  if (!v.turn || v.turn !== uid) return null;
+  const value = d1 === d2 && v.rolls.length >= SAFE_ROLLS ? 'D' : String(d1 + d2);
+  return { [`rounds/r${v.round}`]: { ...roundData([...v.rolls, value]), d1, d2, by: uid } };
 }
 
 /** Takes back the last roll and any banks made on it, or goes back a round if nothing was rolled. */
 export function undo(game) {
   const v = view(game);
+  if (v.digital) return null; // no do-overs with digital dice
   if (game.status === 'over') return { status: 'playing' };
   if (game.status !== 'playing') return null;
   if (!v.rolls.length) return v.round > 1 ? { round: v.round - 1 } : null;
