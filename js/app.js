@@ -1,6 +1,7 @@
 import * as g from './game.js';
 import { openStore } from './store.js';
 import qrcode from './qrcode.js';
+import * as fx from './fx.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -8,6 +9,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 let store, code = null, game = null, stopWatching = () => {}, lastHtml = '', lastSpoken = '';
 const ui = { manage: false, joined: false };
+let shown = null; // what was on screen last, so changes can be animated
 
 // ---------- small helpers ----------
 let toastTimer;
@@ -168,8 +170,19 @@ function overScreen(v, host) {
     <button class="link" data-do="home">Exit to home</button>`;
 }
 
+/** Plays an animation only for changes seen live, never on a refresh or an undo. */
+function animate(before, now) {
+  if (before && now && before.round === now.round && before.n <= now.n) {
+    if (now.dead && !before.dead) return now.banked ? fx.safe() : fx.explode(before.pot);
+    if (now.n === before.n + 1) return fx.rolled(before.pot, now.pot, now.last === 'D');
+    if (now.banked && !before.banked) return fx.banked();
+    if (now.n === before.n) return;
+  }
+  fx.stop();
+}
+
 function render() {
-  let html;
+  let html, now = null;
   if (!code) html = homeScreen();
   else if (game === undefined) html = '<p class="loading">Loading…</p>';
   else if (!game?.host) html = missingScreen();
@@ -184,7 +197,10 @@ function render() {
       html = joinScreen();
     } else if (game.status === 'lobby') html = lobbyScreen(v, host);
     else if (game.status === 'over') html = overScreen(v, host);
-    else html = playScreen(v, host, me);
+    else {
+      html = playScreen(v, host, me);
+      now = { round: v.round, n: v.rolls.length, last: v.rolls.at(-1), pot: v.pot, dead: v.dead, banked: Boolean(me?.banked) };
+    }
     keepAwake();
   }
   if (html === lastHtml) return;
@@ -192,6 +208,8 @@ function render() {
   $('app').innerHTML = lastHtml = html;
   if (f.do) [...document.querySelectorAll(`[data-do="${f.do}"]`)]
     .find((b) => b.dataset.value === f.value && b.dataset.uid === f.uid)?.focus({ preventScroll: true });
+  animate(shown, now);
+  shown = now;
 }
 
 // ---------- moving between games ----------
@@ -199,6 +217,7 @@ function open(newCode) {
   stopWatching();
   code = newCode; game = newCode ? undefined : null;
   ui.manage = ui.joined = false;
+  shown = null; fx.stop();
   history.replaceState(null, '', code ? `?g=${code}` : location.pathname);
   stopWatching = code ? store.watch(code, (data) => { game = data; render(); },
     () => { toast('Lost access to the game. Refresh to try again.'); }) : () => {};
