@@ -1,7 +1,7 @@
-import * as g from './game.js';
+import * as g from './game.js?v=3';
 import { openStore } from './store.js';
 import qrcode from './qrcode.js';
-import * as fx from './fx.js';
+import * as fx from './fx.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -12,6 +12,19 @@ const ui = { manage: false, joined: false };
 let shown = null; // what was on screen last, so changes can be animated
 
 // ---------- small helpers ----------
+const isMine = (uid) => g.managerOf(uid) === store.uid;
+/** Everyone managed on this phone, its owner first. */
+const mineOf = (v) => v.players.filter((p) => isMine(p.uid)).sort((a, b) => (a.uid < b.uid ? -1 : 1));
+/** The small label after a name: you, yours, or whose phone they're on. */
+function tag(p) {
+  if (p.uid === store.uid) return ' <small>you</small>';
+  if (!g.isExtra(p.uid)) return p.uid === game.host ? ' <small>score keeper</small>' : '';
+  if (isMine(p.uid)) return ' <small>on your phone</small>';
+  const manager = game.players[g.managerOf(p.uid)];
+  return ` <small>with ${manager ? esc(manager.name) : 'score keeper'}</small>`;
+}
+const removeButton = (p) => `<button class="small quiet" data-do="remove" data-uid="${p.uid}" aria-label="Remove ${esc(p.name)}">Remove</button>`;
+const canRemove = (p, host) => p.uid !== store.uid && (host || isMine(p.uid));
 let toastTimer;
 function toast(text) {
   $('toast').textContent = text;
@@ -81,25 +94,50 @@ const invite = () => `<section class="card invite">
   <div><p class="hint">Scan to join, or enter code</p><p class="big-code">${code}</p>
   <button class="secondary small" data-do="share">Share link</button></div></section>`;
 
+function addPlayer() {
+  const left = g.MAX_EXTRAS - Object.keys(game.players || {}).filter((id) => g.isExtra(id) && isMine(id)).length;
+  return `<section class="card"><h2>Add a player to your phone</h2>
+    ${left ? `<form data-form="extra" class="add"><p class="hint">For kids or anyone without a phone. You'll bank for them. You can add ${left}${left < g.MAX_EXTRAS ? ' more' : ''}.</p>
+      <label for="extra" class="sr">Player's name</label>
+      <input id="extra" name="name" maxlength="${g.MAX_NAME}" autocomplete="off" placeholder="Player's name" required>
+      <button class="secondary">Add</button></form>`
+      : `<p class="hint">You've added ${g.MAX_EXTRAS} players, the most one phone can manage.</p>`}</section>`;
+}
+
 function lobbyScreen(v, host) {
-  const list = v.players.map((p) => `<li><span class="who">${esc(p.name)}${p.uid === game.host ? ' <small>score keeper</small>' : p.uid === store.uid ? ' <small>you</small>' : ''}</span>
-    ${host && p.uid !== store.uid ? `<button class="small quiet" data-do="remove" data-uid="${p.uid}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}</li>`).join('');
+  const list = v.players.map((p) => `<li><span class="who">${esc(p.name)}${tag(p)}</span>
+    ${canRemove(p, host) ? removeButton(p) : ''}</li>`).join('');
   return `${brand}${invite()}
   <section class="card"><h2>${plural(v.players.length, 'player')}</h2>
     <ul class="people">${list || '<li class="hint">Nobody has joined yet.</li>'}</ul></section>
+  ${addPlayer()}
   ${host ? `<button class="primary" data-do="start" ${v.players.length ? '' : 'disabled'}>Start ${game.total} rounds</button>`
     : `<p class="hint center">Waiting for the score keeper to start.</p><button class="link" data-do="leave">Leave game</button>`}`;
 }
 
-function potPanel(v, me) {
+/** How this phone's players stand in the current round. */
+function group(v) {
+  const active = mineOf(v).filter((p) => !p.waiting);
+  const banked = active.filter((p) => p.banked);
+  const all = active.length > 0 && banked.length === active.length;
+  const solo = active.length === 1 ? active[0] : null;
+  const name = solo && (solo.uid === store.uid ? 'You' : esc(solo.name));
+  let text = '';
+  if (solo) text = solo.banked ? `${name} banked ${solo.gain}` : v.dead ? `${name} got nothing` : '';
+  else if (active.length) text = all ? `All ${active.length} banked` : v.dead && !banked.length ? 'Nobody banked' : `${banked.length} of ${active.length} banked`;
+  return { all, text };
+}
+
+function potPanel(v) {
+  const mine = group(v);
   const n = v.rolls.length;
   const last = v.rolls.at(-1);
   const lastText = last === undefined ? 'Waiting for the first roll' : last === 'D' ? 'Doubles! Pot doubled' : last === '7' && !v.dead ? 'Rolled 7 for 70' : `Rolled ${last}`;
   let tone = n < g.SAFE_ROLLS ? 'safe' : 'risky', number = v.pot, note = lastText, label = 'In the pot';
   let risk = n < g.SAFE_ROLLS ? `${plural(g.SAFE_ROLLS - n, 'safe roll')} left` : 'A 7 ends the round';
-  if (v.dead) [tone, label, note, risk] = ['dead', 'Round over', 'A 7 was rolled', me?.banked ? `You banked ${me.gain}` : me && !me.waiting ? 'You got nothing' : ''];
+  if (v.dead) [tone, label, note, risk] = ['dead', 'Round over', 'A 7 was rolled', mine.text];
   else if (v.allBanked) [tone, note, risk] = ['banked', 'Everyone banked', 'Round over'];
-  else if (me?.banked) [tone, risk] = ['banked', `You banked ${me.gain}`];
+  else if (mine.all) [tone, risk] = ['banked', mine.text];
   const chips = v.rolls.map((r, i) => `<li class="${g.isKiller(r, i) ? 'kill' : r === 'D' ? 'dbl' : ''}">${r === 'D' ? '×2' : r}</li>`).join('');
   say(`Round ${v.round}. ${note}. ${v.dead ? '' : `Pot ${number}.`} ${risk}`);
   return `<section class="pot ${tone}">
@@ -117,11 +155,11 @@ function standings(v, host) {
     let button = '';
     if (host && game.status === 'playing' && !p.waiting && p.uid !== store.uid) {
       if (p.banked && !v.dead) button = `<button class="small quiet" data-do="unbank" data-uid="${p.uid}" aria-label="Undo bank for ${esc(p.name)}">Undo</button>`;
-      else if (v.live && v.rolls.length) button = `<button class="small quiet" data-do="bank" data-uid="${p.uid}" aria-label="Bank for ${esc(p.name)}">Bank</button>`;
+      else if (v.live && v.rolls.length && !isMine(p.uid)) button = `<button class="small quiet" data-do="bank" data-uid="${p.uid}" aria-label="Bank for ${esc(p.name)}">Bank</button>`;
     }
-    if (host && ui.manage && p.uid !== store.uid) button = `<button class="small quiet" data-do="remove" data-uid="${p.uid}" aria-label="Remove ${esc(p.name)}">Remove</button>`;
-    return `<li class="${p.uid === store.uid ? 'me' : ''} ${p.banked ? 'is-banked' : ''}">
-      <span class="rank">${p.rank}</span><span class="who">${esc(p.name)}${p.uid === store.uid ? ' <small>you</small>' : ''}<em>${status}</em></span>
+    if (ui.manage && canRemove(p, host)) button = removeButton(p);
+    return `<li class="${isMine(p.uid) ? 'me' : ''} ${p.banked ? 'is-banked' : ''}">
+      <span class="rank">${p.rank}</span><span class="who">${esc(p.name)}${tag(p)}<em>${status}</em></span>
       <span class="total">${p.total}</span>${button}</li>`;
   }).join('');
   return `<section class="card"><h2>Standings</h2><ol class="table">${rows}</ol></section>`;
@@ -138,24 +176,33 @@ function keypad(v) {
   return `<section class="keypad" aria-label="Enter roll ${n + 1}">${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 'D'].map(key).join('')}</section>`;
 }
 
-function bankButton(v, me) {
-  if (!me || !v.live) return '';
-  if (me.waiting) return `<p class="hint center">You're in from round ${v.round + 1}.</p>`;
-  if (me.banked) return `<p class="banked-note">Banked ${me.gain}</p>`;
-  return `<button class="bank" data-do="bank" data-uid="${me.uid}" ${v.rolls.length ? '' : 'disabled'}>Bank ${v.rolls.length ? v.pot : ''}</button>`;
+function bankButtons(v) {
+  const mine = mineOf(v);
+  if (!mine.length || !v.live) return '';
+  if (mine.length > 1) return `<div class="bank-grid" role="group" aria-label="Bank for your players">${mine.map((p) => {
+    const name = `<span>${esc(p.name)}</span>`;
+    if (p.waiting) return `<p class="bank-one waiting">${name}<b>From round ${v.round + 1}</b></p>`;
+    if (p.banked) return `<p class="bank-one done" data-note="${p.uid}">${name}<b>Banked ${p.gain}</b></p>`;
+    return `<button class="bank-one" data-do="bank" data-uid="${p.uid}" ${v.rolls.length ? '' : 'disabled'}>${name}<b>Bank ${v.rolls.length ? v.pot : ''}</b></button>`;
+  }).join('')}</div>`;
+  const me = mine[0];
+  const who = me.uid === store.uid ? '' : `${esc(me.name)}: `;
+  if (me.waiting) return `<p class="hint center">${who || 'You\'re '}in from round ${v.round + 1}.</p>`;
+  if (me.banked) return `<p class="banked-note" data-note="${me.uid}">${who}Banked ${me.gain}</p>`;
+  return `<button class="bank" data-do="bank" data-uid="${me.uid}" ${v.rolls.length ? '' : 'disabled'}>${who}Bank ${v.rolls.length ? v.pot : ''}</button>`;
 }
 
-function playScreen(v, host, me) {
+function playScreen(v, host) {
   const canUndo = v.rolls.length || v.round > 1;
   const controls = !host ? '' : `
     ${v.live ? keypad(v) : `<button class="primary" data-do="next">${v.lastRound ? 'See final results' : `Start round ${v.round + 1}`}</button>`}`;
   const wait = !host && !v.live ? `<p class="hint center">Waiting for the score keeper to continue.</p>` : '';
-  return `${potPanel(v, me)}${controls}${wait}
-    <div class="actions ${host ? 'host' : ''}">${bankButton(v, me)}
+  return `${potPanel(v)}${controls}${wait}
+    <div class="actions ${host ? 'host' : ''}">${bankButtons(v)}
     ${host ? `<button class="undo" data-do="undo" ${canUndo ? '' : 'disabled'}>Undo ${v.rolls.length || !canUndo ? 'roll' : 'new round'}</button>` : ''}</div>
     ${standings(v, host)}
-    ${ui.manage ? invite() : ''}
-    <button class="link" data-do="manage">${ui.manage ? 'Done' : host ? 'Invite or remove players' : 'Invite someone'}</button>
+    ${ui.manage ? addPlayer() + invite() : ''}
+    <button class="link" data-do="manage">${ui.manage ? 'Done' : host ? 'Add, invite or remove players' : 'Add or invite players'}</button>
     ${host ? '' : '<button class="link" data-do="leave">Leave game</button>'}`;
 }
 
@@ -173,9 +220,10 @@ function overScreen(v, host) {
 /** Plays an animation only for changes seen live, never on a refresh or an undo. */
 function animate(before, now) {
   if (before && now && before.round === now.round && before.n <= now.n) {
-    if (now.dead && !before.dead) return now.banked ? fx.safe() : fx.explode(before.pot);
+    const fresh = now.banked.filter((uid) => !before.banked.includes(uid));
+    if (fresh.length) fx.banked(fresh, mineOf(g.view(game)).find((p) => p.uid === fresh[0]).gain);
+    if (now.dead && !before.dead) return now.allBanked ? fx.safe() : fx.explode(before.pot);
     if (now.n === before.n + 1) return fx.rolled(before.pot, now.pot, now.last === 'D');
-    if (now.banked && !before.banked) return fx.banked();
     if (now.n === before.n) return;
   }
   fx.stop();
@@ -198,14 +246,19 @@ function render() {
     } else if (game.status === 'lobby') html = lobbyScreen(v, host);
     else if (game.status === 'over') html = overScreen(v, host);
     else {
-      html = playScreen(v, host, me);
-      now = { round: v.round, n: v.rolls.length, last: v.rolls.at(-1), pot: v.pot, dead: v.dead, banked: Boolean(me?.banked) };
+      html = playScreen(v, host);
+      now = { round: v.round, n: v.rolls.length, last: v.rolls.at(-1), pot: v.pot, dead: v.dead, allBanked: group(v).all, banked: mineOf(v).filter((p) => p.banked).map((p) => p.uid) };
     }
     keepAwake();
   }
   if (html === lastHtml) return;
   const f = document.activeElement?.dataset || {};
+  const typing = $('extra') && { value: $('extra').value, focused: document.activeElement === $('extra') };
   $('app').innerHTML = lastHtml = html;
+  if (typing && $('extra')) { // a roll arriving mid-word shouldn't wipe what's being typed
+    $('extra').value = typing.value;
+    if (typing.focused) $('extra').focus({ preventScroll: true });
+  }
   if (f.do) [...document.querySelectorAll(`[data-do="${f.do}"]`)]
     .find((b) => b.dataset.value === f.value && b.dataset.uid === f.uid)?.focus({ preventScroll: true });
   animate(shown, now);
@@ -247,15 +300,24 @@ async function createGame(form) {
   toast('No free game codes right now. Try again.');
 }
 
+const nameTaken = (name) => Object.values(game.players || {}).some((p) => p.name.toLowerCase() === name.toLowerCase());
+
 const forms = {
   code: (form) => open(form.get('code')),
   create: createGame,
   join: (form) => {
     const name = g.cleanName(form.get('name'));
     if (!name) return toast('Enter your name.');
-    const taken = Object.values(game.players || {}).some((p) => p.name.toLowerCase() === name.toLowerCase());
-    if (taken) return toast('Someone is already using that name.');
+    if (nameTaken(name)) return toast('Someone is already using that name.');
     return save({ [`players/${store.uid}`]: player(name, g.joinRound(game)) }, 'Couldn\'t join. Try again.');
+  },
+  extra: (form) => {
+    const name = g.cleanName(form.get('name'));
+    const slot = g.extraSlot(game, store.uid);
+    if (!name || !slot) return toast(name ? 'Your phone is full.' : 'Enter a name.');
+    if (nameTaken(name)) return toast('Someone is already using that name.');
+    $('extra').value = '';
+    return save({ [`players/${slot}`]: player(name, g.joinRound(game)) }, `Couldn't add ${name}. Try again.`);
   },
 };
 
@@ -269,8 +331,18 @@ const actions = {
   again: () => save(g.again(game)),
   bank: (d) => save(g.bank(game, d.uid), 'Too late! The next roll was already in.'),
   unbank: (d) => save(g.unbank(game, d.uid)),
-  remove: (d) => { if (confirm(`Remove ${game.players[d.uid].name} from the game?`)) return save({ [`players/${d.uid}`]: null }); },
-  leave: async () => { if (confirm('Leave this game?')) { ui.joined = false; await save({ [`players/${store.uid}`]: null }); open(null); } },
+  remove: (d) => {
+    const patch = g.removal(game, d.uid);
+    const others = Object.keys(patch).length - 1;
+    if (confirm(`Remove ${game.players[d.uid].name}${others ? ` and the ${plural(others, 'player')} on their phone` : ''} from the game?`)) return save(patch);
+  },
+  leave: async () => {
+    const patch = g.removal(game, store.uid);
+    if (!confirm(Object.keys(patch).length > 1 ? 'Leave this game? The players on your phone will leave too.' : 'Leave this game?')) return;
+    ui.joined = false;
+    await save(patch);
+    open(null);
+  },
   share: async () => {
     const url = joinLink();
     if (navigator.share) return navigator.share({ title: 'Join my Bank game', url }).catch(() => {});

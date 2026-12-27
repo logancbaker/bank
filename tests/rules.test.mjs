@@ -42,3 +42,14 @@ test('joining and leaving', () => {
   no(write('late', '1234/players/late', { name: 'L', from: 1 }));
   yes(write('p', '1234/players/p', null)); no(write('p', '1234/players/h', null));
 });
+test('extra players belong to the phone that added them, four at most', () => {
+  const kid = { name: 'Kid', from: 1, at: 1 };
+  for (const i of [1, 2, 3, 4]) yes(write('p', `1234/players/p_${i}`, kid));
+  for (const id of ['p_5', 'p_0', 'p_11', 'p_', 'h_1']) no(write('p', `1234/players/${id}`, kid));
+  const withKid = game(); withKid.players.p_1 = kid; withKid.players.p_2 = { ...kid, from: 2 };
+  yes(write('p', '1234/banks/r1/p_1', 2, withKid)); no(write('p', '1234/banks/r1/p_1', 1, withKid));
+  no(write('p', '1234/banks/r1/p_2', 2, withKid)); no(write('p', '1234/banks/r1/p_3', 2, withKid));
+  no(write('late', '1234/banks/r1/p_1', 2, withKid)); no(write('late', '1234/players/p_1', null, withKid));
+  yes(write('p', '1234/players/p_1', null, withKid));
+  yes(as('p', withKid).update('games/1234', { 'players/p': null, 'players/p_1': null }, now).allowed);
+});

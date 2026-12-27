@@ -72,6 +72,15 @@ small { font-size: 13px; color: var(--muted); font-weight: 500; }
 .actions.host .undo:only-child { grid-column: 1 / -1; }
 .bank { font-size: 28px; font-weight: 800; padding: 22px; border-radius: 20px; }
 .host .bank { font-size: 22px; padding: 14px; border-radius: 14px; }
+.bank-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.host .bank-grid { grid-column: 1 / -1; }
+.host .bank-grid + .undo { grid-column: 1 / -1; }
+.bank-one { margin: 0; line-height: 1.25; min-width: 0; min-height: 66px; padding: 8px 10px; border-radius: 14px; border: 2px solid transparent; background: var(--green); color: var(--on); display: grid; align-content: center; text-align: center; font-family: var(--round); }
+.bank-one span { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bank-one b { font-size: 21px; font-weight: 800; }
+.bank-one.done, .bank-one.waiting { background: none; color: inherit; border-color: var(--line); }
+.bank-one.done { border-color: var(--blue); } .bank-one.waiting b { font-size: 16px; }
+.add { display: grid; grid-template-columns: 1fr auto; gap: 10px; } .add .hint { grid-column: 1 / -1; }
 .undo { border: 2px solid var(--line); }
 .banked-note { font: 700 20px var(--round); text-align: center; padding: 14px; border-radius: 14px; border: 2px solid currentColor; }
 

@@ -27,6 +27,7 @@ These values are meant to be public. The rules from step 5 are what protect the 
 - Rolls 1-3: a 7 adds 70, and doubles count at face value.
 - Roll 4 onward: a 7 ends the round, and doubles double the pot. 2 and 12 are always doubles, so use the Double button.
 - Banking locks in the current pot. The round ends on a 7 or when everyone has banked.
+- Each person can add up to 4 players without a phone and bank for them.
 - Someone who joins mid-round starts playing in the next round.
 
 ## Try it without Firebase
@@ -38,4 +39,4 @@ Needs Node.js 22 or later.
     npm run dev:wifi    # phones on your Wi-Fi too: open the Wi-Fi address it prints
     npm test
 
-This only works while the `js/firebase-config.js` values are blank.
+These local games never touch your Firebase project. If you change `database.rules.json`, publish it again in the Firebase console (step 5 above).

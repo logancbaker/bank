@@ -45,7 +45,8 @@ http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/__dev/')) return await api(req, res, url);
     const file = url.pathname === '/' ? '/index.html' : url.pathname;
     if (!publicFile.test(file)) { res.statusCode = 404; return res.end('Not found'); }
-    const body = await readFile(path.join(root, file));
+    // Always use the local games here, never the real Firebase project.
+    const body = file === '/js/firebase-config.js' ? 'export const firebaseConfig = {};' : await readFile(path.join(root, file));
     res.writeHead(200, { 'content-type': types[path.extname(file)], 'cache-control': 'no-store' });
     res.end(body);
   } catch (e) { console.error(e); res.statusCode = 500; res.end('Error'); }

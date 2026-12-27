@@ -63,3 +63,26 @@ test('someone joining mid-round waits for the next one', () => {
   x.players.c = { name: 'C', from: g.joinRound(x), at: 3 };
   assert.equal(x.players.c.from, 2); assert.equal(g.bank(x, 'c'), null);
 });
+test('one phone can manage four extra players, each with their own score', () => {
+  let x = start();
+  for (let i = 1; i <= 4; i++) { const id = g.extraSlot(x, 'a'); assert.equal(id, 'a_' + i); x.players[id] = { name: 'K' + i, from: 1, at: 9 }; }
+  assert.equal(g.extraSlot(x, 'a'), null); assert.equal(g.extraSlot(x, 'b'), 'b_1');
+  x = rolls(x, 8); x = apply(x, g.bank(x, 'a_1')); x = rolls(x, 9); x = apply(x, g.bank(x, 'a'));
+  assert.deepEqual(['a', 'a_1', 'a_2'].map((id) => score(x, id)), [17, 8, 0]);
+  assert.ok(g.view(x).live);
+  for (const id of ['a_2', 'a_3', 'a_4', 'b']) x = apply(x, g.bank(x, id));
+  assert.ok(g.view(x).allBanked);
+});
+test('removing players', () => {
+  const x = start(); x.players.a_1 = { name: 'K', from: 1 };
+  assert.deepEqual(g.removal(x, 'a_1'), { 'players/a_1': null });
+  assert.deepEqual(g.removal(x, 'a'), { 'players/a': null, 'players/a_1': null });
+});
+test('a new extra does not inherit points from a removed one', () => {
+  let x = start(); x.players.a_1 = { name: 'K', from: 1 };
+  x = rolls(x, 8); x = apply(x, g.bank(x, 'a_1')); x = apply(x, g.removal(x, 'a_1'));
+  x.players[g.extraSlot(x, 'a')] = { name: 'New', from: g.joinRound(x) };
+  assert.equal(score(x, 'a_1'), 0); assert.equal(g.view(x).players.find((p) => p.uid === 'a_1').banked, false);
+  x = rolls(x, 5, 5, 7); x = apply(x, g.next(x)); x = rolls(x, 6); x = apply(x, g.bank(x, 'a_1'));
+  assert.equal(score(x, 'a_1'), 6);
+});

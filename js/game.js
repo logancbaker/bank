@@ -1,6 +1,23 @@
 // The rules of Bank. No screen or network code in here, so it can be tested alone.
 export const SAFE_ROLLS = 3; // a 7 is worth 70 on these rolls; afterwards it ends the round
 export const MAX_NAME = 16;
+export const MAX_EXTRAS = 4; // players without a phone, managed from someone else's
+
+// Extra players are stored under their manager's id plus _1 to _4.
+export const managerOf = (uid) => uid.replace(/_[1-4]$/, '');
+export const isExtra = (uid) => managerOf(uid) !== uid;
+
+/** The next unused id for an extra player, or null if this phone is full. */
+export function extraSlot(game, uid) {
+  for (let i = 1; i <= MAX_EXTRAS; i++) if (!game.players?.[`${uid}_${i}`]) return `${uid}_${i}`;
+  return null;
+}
+
+/** Changes that remove a player. Removing a manager also removes the players on their phone. */
+export function removal(game, uid) {
+  return Object.fromEntries(Object.keys(game.players || {})
+    .filter((id) => id === uid || managerOf(id) === uid).map((id) => [`players/${id}`, null]));
+}
 
 export const parseRolls = (s) => (s ? s.split(',') : []);
 
@@ -36,15 +53,17 @@ export function view(game) {
 
   const players = Object.entries(game.players || {}).map(([uid, p]) => {
     let total = 0;
-    for (let r = 1; r <= round; r++) {
+    // An extra's id can be reused after they're removed, so ignore banks from before they joined.
+    for (let r = isExtra(uid) ? p.from : 1; r <= round; r++) {
       const n = game.banks?.['r' + r]?.[uid];
       if (n) total += potAfter(parseRolls(game.rounds?.['r' + r]?.rolls), n);
     }
-    const banked = Boolean(banks[uid]);
+    const waiting = p.from > round; // joined mid-round, plays from the next one
+    const banked = !waiting && Boolean(banks[uid]);
     return {
       uid, name: p.name, at: p.at || 0, total, banked,
       gain: banked ? potAfter(rolls, banks[uid]) : 0,
-      waiting: p.from > round, // joined mid-round, plays from the next one
+      waiting,
     };
   }).sort((a, b) => b.total - a.total || a.at - b.at);
   for (const p of players) p.rank = 1 + players.filter((q) => q.total > p.total).length;
