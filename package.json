@@ -1,0 +1,14 @@
+{
+  "name": "bank-dice-game",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "dev": "node tests/dev-server.mjs",
+    "dev:wifi": "node tests/dev-server.mjs --lan"
+  },
+  "devDependencies": {
+    "qrcode-generator": "^2.0.4",
+    "targaryen": "^3.1.0"
+  }
+}

@@ -1,0 +1,290 @@
+import * as g from './game.js';
+import { openStore } from './store.js';
+import qrcode from './qrcode.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+let store, code = null, game = null, stopWatching = () => {}, lastHtml = '', lastSpoken = '';
+const ui = { manage: false, joined: false };
+
+// ---------- small helpers ----------
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3500);
+}
+function say(text) {
+  if (text !== lastSpoken) $('say').textContent = lastSpoken = text;
+}
+const joinLink = () => `${location.origin}${location.pathname}?g=${code}`;
+const qrCache = {};
+function qr() {
+  const link = joinLink();
+  if (!qrCache[link]) {
+    const q = qrcode(0, 'M');
+    q.addData(link); q.make();
+    qrCache[link] = q.createSvgTag({ scalable: true, margin: 8 });
+  }
+  return `<div class="qr" role="img" aria-label="QR code to join game ${code}">${qrCache[link]}</div>`;
+}
+let lock;
+async function keepAwake() {
+  if (game?.status !== 'playing' || document.hidden || (lock && !lock.released)) return;
+  lock = await navigator.wakeLock?.request('screen').catch(() => null);
+}
+document.addEventListener('visibilitychange', keepAwake);
+
+// ---------- screens ----------
+const brand = `<header class="brand"><img src="icon.svg" alt="" width="44" height="44"><h1>Bank</h1></header>`;
+
+const homeScreen = () => `${brand}
+  <form data-form="code" class="card">
+    <h2>Join a game</h2>
+    <label for="code">Game code</label>
+    <input id="code" name="code" class="code-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="0000" title="The 4-digit game code" required>
+    <button class="primary">Join</button>
+  </form>
+  <form data-form="create" class="card">
+    <h2>Start a game</h2>
+    <p class="hint">You'll be the score keeper and enter each roll.</p>
+    <label for="name">Your name</label>
+    <input id="name" name="name" maxlength="${g.MAX_NAME}" autocomplete="given-name" required>
+    <fieldset><legend>Rounds</legend><div class="segments">
+      ${[10, 15, 20].map((n) => `<label><input type="radio" name="total" value="${n}" ${n === 10 ? 'checked' : ''}><span>${n}</span></label>`).join('')}
+    </div></fieldset>
+    <label class="check"><input type="checkbox" name="playing" checked> I'm playing too</label>
+    <button class="secondary">Start a game</button>
+  </form>`;
+
+const joinScreen = () => `${brand}
+  <form data-form="join" class="card">
+    <h2>Join game ${code}</h2>
+    <label for="name">Your name</label>
+    <input id="name" name="name" maxlength="${g.MAX_NAME}" autocomplete="given-name" required autofocus>
+    <button class="primary">Join game</button>
+  </form>
+  <button class="link" data-do="home">Use a different code</button>`;
+
+const missingScreen = () => `${brand}
+  <section class="card"><h2>Game ${esc(code)} wasn't found</h2>
+  <p>Check the code with the score keeper and try again.</p>
+  <button class="primary" data-do="home">Enter another code</button></section>`;
+
+const invite = () => `<section class="card invite">
+  ${qr()}
+  <div><p class="hint">Scan to join, or enter code</p><p class="big-code">${code}</p>
+  <button class="secondary small" data-do="share">Share link</button></div></section>`;
+
+function lobbyScreen(v, host) {
+  const list = v.players.map((p) => `<li><span class="who">${esc(p.name)}${p.uid === game.host ? ' <small>score keeper</small>' : p.uid === store.uid ? ' <small>you</small>' : ''}</span>
+    ${host && p.uid !== store.uid ? `<button class="small quiet" data-do="remove" data-uid="${p.uid}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}</li>`).join('');
+  return `${brand}${invite()}
+  <section class="card"><h2>${plural(v.players.length, 'player')}</h2>
+    <ul class="people">${list || '<li class="hint">Nobody has joined yet.</li>'}</ul></section>
+  ${host ? `<button class="primary" data-do="start" ${v.players.length ? '' : 'disabled'}>Start ${game.total} rounds</button>`
+    : `<p class="hint center">Waiting for the score keeper to start.</p><button class="link" data-do="leave">Leave game</button>`}`;
+}
+
+function potPanel(v, me) {
+  const n = v.rolls.length;
+  const last = v.rolls.at(-1);
+  const lastText = last === undefined ? 'Waiting for the first roll' : last === 'D' ? 'Doubles! Pot doubled' : last === '7' && !v.dead ? 'Rolled 7 for 70' : `Rolled ${last}`;
+  let tone = n < g.SAFE_ROLLS ? 'safe' : 'risky', number = v.pot, note = lastText, label = 'In the pot';
+  let risk = n < g.SAFE_ROLLS ? `${plural(g.SAFE_ROLLS - n, 'safe roll')} left` : 'A 7 ends the round';
+  if (v.dead) [tone, label, note, risk] = ['dead', 'Round over', 'A 7 was rolled', me?.banked ? `You banked ${me.gain}` : me && !me.waiting ? 'You got nothing' : ''];
+  else if (v.allBanked) [tone, note, risk] = ['banked', 'Everyone banked', 'Round over'];
+  else if (me?.banked) [tone, risk] = ['banked', `You banked ${me.gain}`];
+  const chips = v.rolls.map((r, i) => `<li class="${g.isKiller(r, i) ? 'kill' : r === 'D' ? 'dbl' : ''}">${r === 'D' ? '×2' : r}</li>`).join('');
+  say(`Round ${v.round}. ${note}. ${v.dead ? '' : `Pot ${number}.`} ${risk}`);
+  return `<section class="pot ${tone}">
+    <p class="pot-top"><span>Round ${v.round} of ${game.total}</span><span>${n ? `Roll ${n}` : ''}</span></p>
+    <p class="pot-label">${label}</p>
+    <p class="pot-number">${v.dead ? 'BUST' : number}</p>
+    <p class="pot-top"><strong>${note}</strong><span>${risk}</span></p>
+    <ol class="chips" aria-label="Rolls this round">${chips}</ol></section>`;
+}
+
+function standings(v, host) {
+  const rows = v.players.map((p) => {
+    let status = p.waiting ? 'joins next round' : p.banked ? `banked +${p.gain}` : v.dead ? 'no points' : 'still in';
+    if (game.status === 'over') status = '';
+    let button = '';
+    if (host && game.status === 'playing' && !p.waiting && p.uid !== store.uid) {
+      if (p.banked && !v.dead) button = `<button class="small quiet" data-do="unbank" data-uid="${p.uid}" aria-label="Undo bank for ${esc(p.name)}">Undo</button>`;
+      else if (v.live && v.rolls.length) button = `<button class="small quiet" data-do="bank" data-uid="${p.uid}" aria-label="Bank for ${esc(p.name)}">Bank</button>`;
+    }
+    if (host && ui.manage && p.uid !== store.uid) button = `<button class="small quiet" data-do="remove" data-uid="${p.uid}" aria-label="Remove ${esc(p.name)}">Remove</button>`;
+    return `<li class="${p.uid === store.uid ? 'me' : ''} ${p.banked ? 'is-banked' : ''}">
+      <span class="rank">${p.rank}</span><span class="who">${esc(p.name)}${p.uid === store.uid ? ' <small>you</small>' : ''}<em>${status}</em></span>
+      <span class="total">${p.total}</span>${button}</li>`;
+  }).join('');
+  return `<section class="card"><h2>Standings</h2><ol class="table">${rows}</ol></section>`;
+}
+
+function keypad(v) {
+  const n = v.rolls.length;
+  const key = (value) => {
+    const kill = g.isKiller(value, n);
+    const label = value === 'D' ? '<b>Double</b><small>' + (n < g.SAFE_ROLLS ? 'from roll 4' : `makes ${v.pot * 2}`) + '</small>'
+      : value === 7 ? `<b>7</b><small>${kill ? 'ends round' : '+70'}</small>` : `<b>${value}</b>`;
+    return `<button class="key ${kill ? 'kill' : value === 'D' ? 'dbl' : ''}" data-do="roll" data-value="${value}" ${g.canRoll(value, n) ? '' : 'disabled'}>${label}</button>`;
+  };
+  return `<section class="keypad" aria-label="Enter roll ${n + 1}">${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 'D'].map(key).join('')}</section>`;
+}
+
+function bankButton(v, me) {
+  if (!me || !v.live) return '';
+  if (me.waiting) return `<p class="hint center">You're in from round ${v.round + 1}.</p>`;
+  if (me.banked) return `<p class="banked-note">Banked ${me.gain}</p>`;
+  return `<button class="bank" data-do="bank" data-uid="${me.uid}" ${v.rolls.length ? '' : 'disabled'}>Bank ${v.rolls.length ? v.pot : ''}</button>`;
+}
+
+function playScreen(v, host, me) {
+  const canUndo = v.rolls.length || v.round > 1;
+  const controls = !host ? '' : `
+    ${v.live ? keypad(v) : `<button class="primary" data-do="next">${v.lastRound ? 'See final results' : `Start round ${v.round + 1}`}</button>`}`;
+  const wait = !host && !v.live ? `<p class="hint center">Waiting for the score keeper to continue.</p>` : '';
+  return `${potPanel(v, me)}${controls}${wait}
+    <div class="actions ${host ? 'host' : ''}">${bankButton(v, me)}
+    ${host ? `<button class="undo" data-do="undo" ${canUndo ? '' : 'disabled'}>Undo ${v.rolls.length || !canUndo ? 'roll' : 'new round'}</button>` : ''}</div>
+    ${standings(v, host)}
+    ${ui.manage ? invite() : ''}
+    <button class="link" data-do="manage">${ui.manage ? 'Done' : host ? 'Invite or remove players' : 'Invite someone'}</button>
+    ${host ? '' : '<button class="link" data-do="leave">Leave game</button>'}`;
+}
+
+function overScreen(v, host) {
+  const names = v.players.filter((p) => p.rank === 1).map((p) => esc(p.name));
+  const title = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)} tie!` : `${names[0] || 'Nobody'} wins!`;
+  return `<section class="pot safe"><p class="pot-label">Final result</p><p class="winner">${title}</p>
+    <p>${v.players[0]?.total ?? 0} points after ${plural(game.total, 'round')}</p></section>
+    ${standings(v, host)}
+    ${host ? `<button class="primary" data-do="again">Play again</button><button class="link" data-do="undo">Go back to the last round</button>`
+      : '<p class="hint center">The score keeper can start another game.</p>'}
+    <button class="link" data-do="home">Exit to home</button>`;
+}
+
+function render() {
+  let html;
+  if (!code) html = homeScreen();
+  else if (game === undefined) html = '<p class="loading">Loading…</p>';
+  else if (!game?.host) html = missingScreen();
+  else {
+    const v = g.view(game);
+    const host = game.host === store.uid;
+    const me = v.players.find((p) => p.uid === store.uid);
+    if (me) ui.joined = true;
+    if (!me && !host) {
+      if (ui.joined) toast('You are no longer in this game.');
+      ui.joined = false;
+      html = joinScreen();
+    } else if (game.status === 'lobby') html = lobbyScreen(v, host);
+    else if (game.status === 'over') html = overScreen(v, host);
+    else html = playScreen(v, host, me);
+    keepAwake();
+  }
+  if (html === lastHtml) return;
+  const f = document.activeElement?.dataset || {};
+  $('app').innerHTML = lastHtml = html;
+  if (f.do) [...document.querySelectorAll(`[data-do="${f.do}"]`)]
+    .find((b) => b.dataset.value === f.value && b.dataset.uid === f.uid)?.focus({ preventScroll: true });
+}
+
+// ---------- moving between games ----------
+function open(newCode) {
+  stopWatching();
+  code = newCode; game = newCode ? undefined : null;
+  ui.manage = ui.joined = false;
+  history.replaceState(null, '', code ? `?g=${code}` : location.pathname);
+  stopWatching = code ? store.watch(code, (data) => { game = data; render(); },
+    () => { toast('Lost access to the game. Refresh to try again.'); }) : () => {};
+  render();
+  scrollTo(0, 0);
+}
+
+async function save(patch, failed = 'That didn\'t save. Try again.') {
+  if (!patch) return;
+  try { await store.update(code, patch); } catch (e) { console.warn(e); toast(failed); }
+}
+
+const player = (name, from) => ({ name, from, at: store.timestamp });
+
+async function createGame(form) {
+  const name = g.cleanName(form.get('name'));
+  if (!name) return toast('Enter your name.');
+  const fresh = { host: store.uid, createdAt: store.timestamp, status: 'lobby', total: Number(form.get('total')), round: 1 };
+  if (form.get('playing')) fresh.players = { [store.uid]: player(name, 1) };
+  for (let i = 0; i < 12; i++) {
+    const tryCode = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+    const old = await store.get(tryCode);
+    if (old && old.createdAt > Date.now() - 25 * 3600e3) continue; // still in use
+    await store.create(tryCode, fresh);
+    return open(tryCode);
+  }
+  toast('No free game codes right now. Try again.');
+}
+
+const forms = {
+  code: (form) => open(form.get('code')),
+  create: createGame,
+  join: (form) => {
+    const name = g.cleanName(form.get('name'));
+    if (!name) return toast('Enter your name.');
+    const taken = Object.values(game.players || {}).some((p) => p.name.toLowerCase() === name.toLowerCase());
+    if (taken) return toast('Someone is already using that name.');
+    return save({ [`players/${store.uid}`]: player(name, g.joinRound(game)) }, 'Couldn\'t join. Try again.');
+  },
+};
+
+const actions = {
+  home: () => open(null),
+  manage: () => { ui.manage = !ui.manage; render(); },
+  start: () => save({ status: 'playing' }),
+  roll: (d) => save(g.roll(game, d.value)),
+  undo: () => save(g.undo(game)),
+  next: () => save(g.next(game)),
+  again: () => save(g.again(game)),
+  bank: (d) => save(g.bank(game, d.uid), 'Too late! The next roll was already in.'),
+  unbank: (d) => save(g.unbank(game, d.uid)),
+  remove: (d) => { if (confirm(`Remove ${game.players[d.uid].name} from the game?`)) return save({ [`players/${d.uid}`]: null }); },
+  leave: async () => { if (confirm('Leave this game?')) { ui.joined = false; await save({ [`players/${store.uid}`]: null }); open(null); } },
+  share: async () => {
+    const url = joinLink();
+    if (navigator.share) return navigator.share({ title: 'Join my Bank game', url }).catch(() => {});
+    try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { prompt('Copy this link:', url); }
+  },
+};
+
+$('app').addEventListener('click', (e) => {
+  const button = e.target.closest('[data-do]');
+  if (button) actions[button.dataset.do](button.dataset);
+});
+$('app').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const button = e.target.querySelector('button');
+  button.disabled = true;
+  try { await forms[e.target.dataset.form](new FormData(e.target)); }
+  catch (err) { console.error(err); toast('Something went wrong. Check your connection and try again.'); }
+  button.disabled = false;
+});
+
+// ---------- start ----------
+try {
+  store = await openStore();
+  let wasOnline = false, timer;
+  store.onConnection((on) => {
+    clearTimeout(timer);
+    if (on) { wasOnline = true; $('offline').hidden = true; }
+    else timer = setTimeout(() => { $('offline').hidden = false; }, wasOnline ? 1500 : 6000);
+  });
+  const fromLink = new URLSearchParams(location.search).get('g');
+  open(/^\d{4}$/.test(fromLink || '') ? fromLink : null);
+} catch (e) {
+  console.error(e);
+  $('app').innerHTML = `${brand}<section class="card"><h2>${e.message === 'NOT_CONFIGURED' ? 'Almost ready' : 'Couldn\'t connect'}</h2>
+    <p>${e.message === 'NOT_CONFIGURED' ? 'This site still needs its Firebase settings. See README.md, step 1.' : 'Check your internet connection, then refresh the page.'}</p></section>`;
+}

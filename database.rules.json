@@ -1,0 +1,24 @@
+{
+  "rules": {
+    "games": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((data.exists() && data.child('host').val() === auth.uid) || ($code.matches(/^[0-9]{4}$/) && newData.child('host').val() === auth.uid && (!data.exists() || data.child('createdAt').val() < now - 86400000)))",
+        "players": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('games/' + $code + '/host').exists() && (!newData.exists() || (!data.exists() && newData.child('from').val() >= root.child('games/' + $code + '/round').val()))",
+            ".validate": "newData.child('name').isString() && newData.child('name').val().length > 0 && newData.child('name').val().length <= 16 && newData.child('from').isNumber()"
+          }
+        },
+        "banks": {
+          "$r": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.val() >= 1 && root.child('games/' + $code + '/status').val() === 'playing' && $r === 'r' + root.child('games/' + $code + '/round').val() && root.child('games/' + $code + '/players/' + $uid + '/from').val() <= root.child('games/' + $code + '/round').val() && root.child('games/' + $code + '/rounds/' + $r + '/n').val() === newData.val() && root.child('games/' + $code + '/rounds/' + $r + '/dead').val() === false",
+              ".validate": "newData.isNumber()"
+            }
+          }
+        }
+      }
+    }
+  }
+}
